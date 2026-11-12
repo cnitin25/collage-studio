@@ -10,6 +10,9 @@ interface Toggle {
   set: (v: boolean) => void;
 }
 
+export const UNLOCK_WARNING =
+  'Unlock the layout? All curved boundaries will be lost if disabled: the photo edges go back to straight. Undo brings them back.';
+
 /**
  * Editor modes as toggle buttons — highlighted while on. Lives in the status
  * bar on desktop (visible even with the tools panel collapsed) and at the foot
@@ -28,6 +31,8 @@ export default function ModeToggles({ stacked = false }: { stacked?: boolean }) 
     setSwapModeEnabled: useEditorStore((st) => st.setSwapModeEnabled),
     lockAspectEnabled: useEditorStore((st) => st.lockAspectEnabled),
     setLockAspectEnabled: useEditorStore((st) => st.setLockAspectEnabled),
+    // Not straight: unlocking the layout would take the curved edges away.
+    curvedEdges: useEditorStore((st) => (st.canvas.edges?.kind ?? 'straight') !== 'straight'),
     cropLocked: useEditorStore((st) => st.cropLocked),
     setCropLocked: useEditorStore((st) => st.setCropLocked),
   };
@@ -44,9 +49,14 @@ export default function ModeToggles({ stacked = false }: { stacked?: boolean }) 
       key: 'lock',
       icon: 'lock',
       label: 'Lock layout',
-      title: 'Lock layout: items can be selected but not moved or resized',
+      title: 'Lock layout: photos can be selected but not moved, resized or rearranged. Text and stickers stay free unless Layout is set to lock them too',
       on: s.layoutLocked,
-      set: s.setLayoutLocked,
+      // Curved edges exist only on a locked layout, so say what unlocking
+      // costs before doing it. The store puts them back to straight.
+      set: (v) => {
+        if (!v && s.curvedEdges && !window.confirm(UNLOCK_WARNING)) return;
+        s.setLayoutLocked(v);
+      },
     },
     {
       key: 'swap',

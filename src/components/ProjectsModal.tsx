@@ -138,6 +138,7 @@ export default function ProjectsModal({ onClose }: Props) {
         items: st.items,
         spacing: st.spacing,
         lastLayout: st.lastLayout,
+        layoutLocked: st.layoutLocked,
       });
     } catch (err) {
       setError(`Couldn't export the file: ${reason(err)}`);
@@ -154,7 +155,13 @@ export default function ProjectsModal({ onClose }: Props) {
     try {
       const imported = await importProjectFile(file);
       loadSerializedState(
-        { canvas: imported.canvas, items: imported.items, spacing: imported.spacing, lastLayout: imported.lastLayout },
+        {
+          canvas: imported.canvas,
+          items: imported.items,
+          spacing: imported.spacing,
+          lastLayout: imported.lastLayout,
+          layoutLocked: imported.layoutLocked,
+        },
         `proj_${Date.now().toString(36)}`,
         imported.name,
       );

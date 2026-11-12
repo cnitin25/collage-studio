@@ -3,8 +3,10 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { suggestLayouts } from '../../layout/suggest';
 import type { LayoutType, Rect } from '../../layout/types';
 import type { ImageItem } from '../../types';
+import { DEFAULT_EDGES, EDGE_KINDS } from '../../utils/edges';
 import CollapsiblePanel from './CollapsiblePanel';
 import Slider from '../ui/Slider';
+import ColorInput from '../ui/ColorInput';
 
 const STRATEGIES: { type: LayoutType; label: string }[] = [
   { type: 'grid', label: 'Grid' },
@@ -49,6 +51,16 @@ export default function LayoutPanel() {
   const setSpacingLive = useEditorStore((s) => s.setSpacingLive);
   const beginChange = useEditorStore((s) => s.beginChange);
   const commitChange = useEditorStore((s) => s.commitChange);
+  const setEdgeKind = useEditorStore((s) => s.setEdgeKind);
+  const setEdgesLive = useEditorStore((s) => s.setEdgesLive);
+  const rerollEdges = useEditorStore((s) => s.rerollEdges);
+  // Locked: the arrangement can't change. Spacing still can, as the gaps
+  // between curved edges are set with it.
+  const layoutLocked = useEditorStore((s) => s.layoutLocked);
+  const lockText = useEditorStore((s) => s.lockTextEnabled);
+  const setLockText = useEditorStore((s) => s.setLockTextEnabled);
+  const edges = canvas.edges ?? DEFAULT_EDGES;
+  const curved = edges.kind !== 'straight';
 
   const imageItems = items.filter((it): it is ImageItem => it.type === 'image');
   const hasItems = imageItems.length > 0;
@@ -76,7 +88,7 @@ export default function LayoutPanel() {
           <button
             key={s.type}
             className={`chip ${lastLayout?.type === s.type ? 'is-active' : ''}`}
-            disabled={!hasItems}
+            disabled={!hasItems || layoutLocked}
             onClick={() => applyLayout({ type: s.type })}
           >
             {s.label}
@@ -87,13 +99,28 @@ export default function LayoutPanel() {
       <div className="chip-row" style={{ marginTop: 14 }}>
         <button
           className="chip"
-          disabled={imageItems.length < 2}
+          disabled={imageItems.length < 2 || layoutLocked}
           title="Shuffle photo order and reflow the canvas"
           onClick={() => shufflePhotos()}
         >
           Shuffle photos
         </button>
       </div>
+
+      {hasItems && layoutLocked && (
+        <p className="dim small layout-locked-note">
+          Lock layout is on, so the arrangement stays as it is. Turn it off to pick another layout or shuffle.
+        </p>
+      )}
+      {/* What Lock layout holds besides the photos. Always shown, so it can
+          be set before locking. */}
+      <label
+        className="toggle-row"
+        title="With Lock layout on, hold text and stickers in place as well as the photos"
+      >
+        <span>Lock text and stickers too</span>
+        <input type="checkbox" checked={lockText} onChange={(e) => setLockText(e.target.checked)} />
+      </label>
 
       {suggestions.length > 0 && (
         <>
@@ -106,6 +133,7 @@ export default function LayoutPanel() {
               <button
                 key={i}
                 className="suggestion"
+                disabled={layoutLocked}
                 title={`${sg.label} · ${Math.round(sg.score * 100)}% fit`}
                 onClick={() => applyLayout(sg.spec)}
               >
@@ -149,6 +177,79 @@ export default function LayoutPanel() {
           onEnd={commitChange}
         />
       </div>
+
+      {/* The boundaries between photos. Anything but Straight locks the
+          layout (the store does it): a photo that can be dragged always has
+          its straight shape. */}
+      <p className="subhead" data-panel-anchor="edges">
+        Edges
+      </p>
+      <div className="chip-row wrap" role="group" aria-label="Photo edges">
+        {EDGE_KINDS.map((k) => (
+          <button
+            key={k.kind}
+            className={`chip ${edges.kind === k.kind ? 'is-active' : ''}`}
+            aria-pressed={edges.kind === k.kind}
+            disabled={!hasItems}
+            onClick={() => setEdgeKind(k.kind)}
+          >
+            {k.label}
+          </button>
+        ))}
+      </div>
+      {curved && (
+        <>
+          <div className="sliders">
+            <Slider
+              label={edges.kind === 'torn' ? 'Roughness' : 'Bend'}
+              suffix=""
+              value={edges.amount}
+              min={0}
+              max={100}
+              onStart={() => beginChange('Edge amount')}
+              onChange={(v) => setEdgesLive({ amount: v })}
+              onEnd={commitChange}
+            />
+            <Slider
+              label="Curve length"
+              suffix=""
+              value={edges.scale}
+              min={0}
+              max={100}
+              onStart={() => beginChange('Edge curve length')}
+              onChange={(v) => setEdgesLive({ scale: v })}
+              onEnd={commitChange}
+            />
+            {edges.kind === 'torn' && (
+              <Slider
+                label="Paper rim"
+                suffix=""
+                value={edges.rimWidth}
+                min={0}
+                max={100}
+                onStart={() => beginChange('Paper rim')}
+                onChange={(v) => setEdgesLive({ rimWidth: v })}
+                onEnd={commitChange}
+              />
+            )}
+          </div>
+          <div className="color-row edges-row">
+            {edges.kind === 'torn' && (
+              <label className="color-field">
+                <span>Paper</span>
+                <ColorInput value={edges.rimColor} label="Paper colour" onLive={(c) => setEdgesLive({ rimColor: c })} />
+              </label>
+            )}
+            <button className="chip" title="Draw the edges along a different curve" onClick={() => rerollEdges()}>
+              New shape
+            </button>
+          </div>
+          <p className="dim small">
+            Lock layout is on: curved edges only show while it is. Turning it off puts them back to straight.
+            {edges.kind === 'torn' && ' For rips that meet, set Spacing to 0.'}
+          </p>
+        </>
+      )}
       {!hasItems && <p className="dim small">Add photos to arrange them.</p>}
       {hasItems && !lastLayout && (
         <p className="dim small">

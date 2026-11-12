@@ -4,6 +4,8 @@ interface Props {
   width: number;
   height: number;
   onApply: (w: number, h: number) => void;
+  /** The size can't change just now (Lock layout). */
+  disabled?: boolean;
 }
 
 const MIN = 200;
@@ -11,7 +13,7 @@ const MAX = 6000;
 
 const clamp = (n: number) => Math.max(MIN, Math.min(MAX, Math.round(n) || MIN));
 
-export default function CustomSizeFields({ width, height, onApply }: Props) {
+export default function CustomSizeFields({ width, height, onApply, disabled = false }: Props) {
   const [w, setW] = useState(String(width));
   const [h, setH] = useState(String(height));
 
@@ -37,6 +39,7 @@ export default function CustomSizeFields({ width, height, onApply }: Props) {
             min={MIN}
             max={MAX}
             value={w}
+            disabled={disabled}
             onChange={(e) => setW(e.target.value)}
             onBlur={apply}
             onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget.blur(), apply())}
@@ -50,12 +53,15 @@ export default function CustomSizeFields({ width, height, onApply }: Props) {
             min={MIN}
             max={MAX}
             value={h}
+            disabled={disabled}
             onChange={(e) => setH(e.target.value)}
             onBlur={apply}
             onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget.blur(), apply())}
           />
         </label>
-        <button className="btn" onClick={apply} title="Apply this custom canvas size">Apply</button>
+        <button className="btn" onClick={apply} disabled={disabled} title="Apply this custom canvas size">
+          Apply
+        </button>
       </div>
       <p className="dim small">Custom size, {MIN}–{MAX}px per side</p>
     </div>

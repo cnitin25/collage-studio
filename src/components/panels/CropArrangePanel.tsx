@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { useEditorStore } from '../../store/useEditorStore';
+import { useEditorStore, selectionLocked } from '../../store/useEditorStore';
 import CollapsiblePanel from './CollapsiblePanel';
 import Slider from '../ui/Slider';
 import { coverCrop, refitCrop, type CropRect } from '../../utils/cover';
@@ -15,6 +15,8 @@ export default function CropArrangePanel() {
   const sendBackward = useEditorStore((s) => s.sendBackward);
   const flipItem = useEditorStore((s) => s.flipItem);
   const rotateItem = useEditorStore((s) => s.rotateItem);
+  // Lock layout holds the selected item: no resizing or turning it from here.
+  const locked = useEditorStore(selectionLocked);
   const beginChange = useEditorStore((s) => s.beginChange);
   const updateItemLive = useEditorStore((s) => s.updateItemLive);
   const commitChange = useEditorStore((s) => s.commitChange);
@@ -90,6 +92,7 @@ export default function CropArrangePanel() {
               value={Math.round(sel.width)}
               min={20}
               max={Math.round(Math.max(canvas.width, canvas.height) * 2)}
+              disabled={locked}
               onStart={startResize}
               onChange={changeResize}
               onEnd={endResize}
@@ -140,9 +143,10 @@ export default function CropArrangePanel() {
 
       <p className="subhead">Rotate</p>
       <div className="chip-row">
-        <button className="chip" onClick={() => rotateItem(id, -90)} title="Rotate 90° counter-clockwise">↺ 90°</button>
-        <button className="chip" onClick={() => rotateItem(id, 90)} title="Rotate 90° clockwise">↻ 90°</button>
+        <button className="chip" disabled={locked} onClick={() => rotateItem(id, -90)} title="Rotate 90° counter-clockwise">↺ 90°</button>
+        <button className="chip" disabled={locked} onClick={() => rotateItem(id, 90)} title="Rotate 90° clockwise">↻ 90°</button>
       </div>
+      {locked && <p className="dim small">Lock layout is on: turn it off to resize or rotate this.</p>}
 
       {isImage && (
         <>

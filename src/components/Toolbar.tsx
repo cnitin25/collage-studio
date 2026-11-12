@@ -148,7 +148,7 @@ export default function Toolbar({
             className="toolbar-mid-hide"
             icon="eraser"
             label="Clear canvas"
-            tip="Clear canvas (undoable)"
+            tip="Clear canvas"
             onClick={onClearCanvas}
             disabled={itemCount === 0}
           />

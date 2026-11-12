@@ -131,6 +131,8 @@ export default function InspectorPanel({ open: drawerOpen, onClose, collapsed, e
 
   const canvas = useEditorStore((s) => s.canvas);
   const setCanvasSize = useEditorStore((s) => s.setCanvasSize);
+  // A new canvas size places the photos again, so Lock layout holds it.
+  const sizeLocked = useEditorStore((s) => s.layoutLocked);
   const requestedPanel = useEditorStore((s) => s.requestedPanel);
   const requestedAnchor = useEditorStore((s) => s.requestedAnchor);
   const clearRequestedPanel = useEditorStore((s) => s.clearRequestedPanel);
@@ -286,6 +288,7 @@ export default function InspectorPanel({ open: drawerOpen, onClose, collapsed, e
             <button
               key={p.label}
               className={`preset ${activePreset?.label === p.label ? 'is-active' : ''}`}
+              disabled={sizeLocked}
               onClick={() => setCanvasSize(p.width, p.height)}
               title={`${p.label} — ${p.width} × ${p.height} px`}
             >
@@ -315,6 +318,7 @@ export default function InspectorPanel({ open: drawerOpen, onClose, collapsed, e
             <button
               key={p.label}
               className={`preset ${activePrintPreset?.label === p.label ? 'is-active' : ''}`}
+              disabled={sizeLocked}
               onClick={() => setCanvasSize(p.width, p.height)}
               title={`${p.label} — ${p.width} × ${p.height} px at 300 DPI`}
             >
@@ -325,7 +329,10 @@ export default function InspectorPanel({ open: drawerOpen, onClose, collapsed, e
         </div>
 
         <p className="dim small">{canvas.width} × {canvas.height} px</p>
-        <CustomSizeFields width={canvas.width} height={canvas.height} onApply={setCanvasSize} />
+        <CustomSizeFields width={canvas.width} height={canvas.height} onApply={setCanvasSize} disabled={sizeLocked} />
+        {sizeLocked && (
+          <p className="dim small">Lock layout is on, so the canvas keeps its size. Turn it off to change it.</p>
+        )}
         <button
           className="btn btn-ghost full"
           style={{ marginTop: 10 }}

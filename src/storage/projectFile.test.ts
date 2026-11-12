@@ -133,6 +133,31 @@ describe('importProjectFile reads', () => {
     const badCols = await open(project({ lastLayout: { type: 'grid', cols: 0 } }));
     expect(badCols.lastLayout).toEqual({ type: 'grid' });
   });
+
+  it('the edge style and the layout lock, straight and unlocked when missing or broken', async () => {
+    const edges = { kind: 'torn', amount: 60, scale: 40, seed: 7, rimWidth: 30, rimColor: '#fffaf0' };
+    const canvas = { width: 1080, height: 1080, backgroundType: 'color', backgroundColor: '#ffffff' };
+    const out = await open(project({ canvas: { ...canvas, edges }, layoutLocked: true }));
+    expect(out.canvas.edges).toEqual(edges);
+    expect(out.layoutLocked).toBe(true);
+
+    const plain = await open(project());
+    expect(plain.canvas.edges).toBeUndefined();
+    expect(plain.layoutLocked).toBe(false);
+    expect((await open(project({ layoutLocked: true }))).layoutLocked).toBe(true);
+    expect((await open(project({ layoutLocked: 'yes' }))).layoutLocked).toBe(false);
+
+    // Curved edges are only drawn locked: a file that has them opens locked.
+    expect((await open(project({ canvas: { ...canvas, edges } }))).layoutLocked).toBe(true);
+
+    const clamped = await open(project({ canvas: { ...canvas, edges: { ...edges, amount: 900, seed: 2.6 } } }));
+    expect(clamped.canvas.edges).toMatchObject({ amount: 100, seed: 3 });
+    for (const bad of [{ ...edges, kind: 'zigzag' }, { ...edges, rimColor: 5 }, { kind: 'wave' }, 'torn']) {
+      const broken = await open(project({ canvas: { ...canvas, edges: bad } }));
+      expect(broken.canvas.edges, JSON.stringify(bad)).toBeUndefined();
+      expect(broken.layoutLocked).toBe(false);
+    }
+  });
 });
 
 describe('importProjectFile leaves out and reports', () => {

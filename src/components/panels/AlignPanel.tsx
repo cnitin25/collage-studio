@@ -1,4 +1,4 @@
-import { useEditorStore } from '../../store/useEditorStore';
+import { selectionLocked, useEditorStore } from '../../store/useEditorStore';
 import CollapsiblePanel from './CollapsiblePanel';
 
 type Anchor = 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom';
@@ -17,13 +17,19 @@ export default function AlignPanel() {
   const count = useEditorStore((s) => s.selectedIds.length);
   const alignItems = useEditorStore((s) => s.alignItems);
   const distributeSelection = useEditorStore((s) => s.distributeSelection);
+  // Lock layout holds what is selected: nothing here may move it.
+  const locked = useEditorStore(selectionLocked);
 
   if (count === 0) return null;
 
   return (
     <CollapsiblePanel title="Photo Alignment">
       <p className="dim small" style={{ marginTop: 0 }}>
-        {count === 1 ? 'Line the selection up with the canvas.' : `Line the ${count} selected items up with each other.`}
+        {locked
+          ? 'Lock layout is on, so the selection stays where it is. Turn it off to align it.'
+          : count === 1
+            ? 'Line the selection up with the canvas.'
+            : `Line the ${count} selected items up with each other.`}
       </p>
       <div className="btn-grid-3">
         {ALIGNS.map((a) => (
@@ -31,6 +37,7 @@ export default function AlignPanel() {
             key={a.anchor}
             className="btn align-btn"
             title={a.label}
+            disabled={locked}
             onClick={() => alignItems(a.anchor)}
           >
             <span className="align-icon">{a.icon}</span>
@@ -42,7 +49,7 @@ export default function AlignPanel() {
         <div className="btn-grid-2" style={{ marginTop: 10 }}>
           <button
             className="btn"
-            disabled={count < 3}
+            disabled={count < 3 || locked}
             onClick={() => distributeSelection('x')}
             title={count < 3 ? 'Select three or more to space them evenly' : 'Even gaps across'}
           >
@@ -50,7 +57,7 @@ export default function AlignPanel() {
           </button>
           <button
             className="btn"
-            disabled={count < 3}
+            disabled={count < 3 || locked}
             onClick={() => distributeSelection('y')}
             title={count < 3 ? 'Select three or more to space them evenly' : 'Even gaps down'}
           >

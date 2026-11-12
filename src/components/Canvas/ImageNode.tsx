@@ -6,6 +6,7 @@ import type { KonvaEventObject } from 'konva/lib/Node';
 import type { ImageItem } from '../../types';
 import { refitCrop } from '../../utils/cover';
 import { drawShapePath, traceShapePath } from '../../utils/shapes';
+import { photoEdges, tracePoints, type EdgeField } from '../../utils/edges';
 import { registerImageNode } from '../../utils/imageNodeRegistry';
 import { filterPipeline, hasAdjustments } from '../../utils/adjustments';
 import { UI_OVERLAY } from './overlay';
@@ -16,6 +17,10 @@ interface Props {
   isCropping: boolean;
   isDropTarget: boolean;
   locked: boolean;
+  /** The collage's curved or torn edges, or null for straight ones (utils/edges). */
+  edges: EdgeField | null;
+  /** Tells this photo's torn edge from the others': its place among the items. */
+  edgeKey: number;
   onSelect: (id: string, e?: KonvaEventObject<Event>) => void;
   /** One of several selected items: the selection is transformed as a whole (CanvasStage). */
   inSelection: boolean;
@@ -127,6 +132,8 @@ function ImageNode({
   isCropping,
   isDropTarget,
   locked,
+  edges,
+  edgeKey,
   onSelect,
   onChange,
   onNodeDragMove,
@@ -158,6 +165,43 @@ function ImageNode({
     return () => registerImageNode(item.id, null);
   }, [item.id, image]);
 
+  const shape = item.clipShape ?? 'rect';
+  const radius = shape === 'rect' ? item.cornerRadius ?? 0 : 0;
+  const opacity = (item.opacity ?? 100) / 100;
+  const borderWidth = item.borderWidth ?? 0;
+
+  // Curved or torn edges: for an upright rectangular photo only. A rotated
+  // photo, a circle or a heart keeps its own shape. The outline is worked out
+  // from the photo's place on the canvas, so it's rebuilt when that changes.
+  const upright = Math.abs(item.rotation % 360) < 0.01;
+  const strokeWidth = item.borderStyle === 'glyph' ? 0 : borderWidth;
+  const curved = useMemo(
+    () =>
+      edges && shape === 'rect' && upright
+        ? photoEdges(edges, { x: item.x, y: item.y, width: item.width, height: item.height }, radius, edgeKey, strokeWidth)
+        : null,
+    [edges, shape, upright, item.x, item.y, item.width, item.height, radius, edgeKey, strokeWidth],
+  );
+  // The outline bulges past the photo's box in places, so the picture is drawn
+  // that much larger all round, recropped to the larger box: it keeps its
+  // centre and zoom and nothing stretches. Draw-time only, never stored.
+  const bleed = curved?.bleed ?? 0;
+  const drawnCrop = useMemo(
+    () =>
+      bleed > 0
+        ? refitCrop(
+            item.naturalWidth,
+            item.naturalHeight,
+            item.crop,
+            item.width,
+            item.height,
+            item.width + 2 * bleed,
+            item.height + 2 * bleed,
+          )
+        : item.crop,
+    [bleed, item.naturalWidth, item.naturalHeight, item.crop, item.width, item.height],
+  );
+
   // (Re)cache the image so Konva filters have a base to work on. Clear when none.
   useEffect(() => {
     const node = imgRef.current;
@@ -174,6 +218,7 @@ function ImageNode({
     item.crop?.width,
     item.crop?.height,
     hasFilters,
+    bleed,
   ]);
 
   // ---- crop pan (drag the photo to reposition the visible region) ----
@@ -276,12 +321,12 @@ function ImageNode({
     onChange(item.id, patch);
   };
 
-  const shape = item.clipShape ?? 'rect';
-  const radius = shape === 'rect' ? item.cornerRadius ?? 0 : 0;
-  const opacity = (item.opacity ?? 100) / 100;
-  const borderWidth = item.borderWidth ?? 0;
-  const drawPath = (ctx: Konva.Context, inset = 0) =>
-    drawShapePath(ctx as unknown as CanvasRenderingContext2D, item.width, item.height, shape, radius, inset);
+  /** The photo's outline: `which` picks the layer when its edges are curved. */
+  const tracePath = (ctx: Konva.Context, which: 'paper' | 'photo') => {
+    const c = ctx as unknown as CanvasRenderingContext2D;
+    if (curved) tracePoints(c, curved[which]);
+    else traceShapePath(c, item.width, item.height, shape, radius);
+  };
 
   return (
     <Group
@@ -326,10 +371,11 @@ function ImageNode({
             const pad = 3 * sh.blur + Math.abs(sh.offsetX) + Math.abs(sh.offsetY) + 10;
             ctx.save();
             ctx.beginPath();
-            ctx.rect(-pad, -pad, item.width + 2 * pad, item.height + 2 * pad);
-            traceShapePath(ctx as unknown as CanvasRenderingContext2D, item.width, item.height, shape, radius);
+            ctx.rect(-pad - bleed, -pad - bleed, item.width + 2 * (pad + bleed), item.height + 2 * (pad + bleed));
+            tracePath(ctx, 'paper');
             ctx.clip('evenodd');
-            drawPath(ctx);
+            ctx.beginPath();
+            tracePath(ctx, 'paper');
             ctx.fillStrokeShape(node);
             ctx.restore();
           }}
@@ -341,17 +387,38 @@ function ImageNode({
           spilled into the gaps between photos and was cut off at the canvas
           edge), and clipped with it, so a corner radius smaller than the
           border still leaves a rounded corner. */}
-      <Group clipFunc={(ctx) => drawPath(ctx)}>
+      {/* Torn paper: the sheet the picture is printed on, showing as a rim
+          along each rip. */}
+      {curved?.rimColor && (
+        <Shape
+          width={item.width}
+          height={item.height}
+          fill={curved.rimColor}
+          opacity={opacity}
+          sceneFunc={(ctx, node) => {
+            ctx.beginPath();
+            tracePath(ctx, 'paper');
+            ctx.fillStrokeShape(node);
+          }}
+        />
+      )}
+
+      <Group
+        clipFunc={(ctx) => {
+          ctx.beginPath();
+          tracePath(ctx, 'photo');
+        }}
+      >
         <KonvaImage
           ref={imgRef}
           image={image}
-          x={item.flipX ? item.width : 0}
-          y={item.flipY ? item.height : 0}
-          width={item.width}
-          height={item.height}
+          x={item.flipX ? item.width + bleed : -bleed}
+          y={item.flipY ? item.height + bleed : -bleed}
+          width={item.width + 2 * bleed}
+          height={item.height + 2 * bleed}
           scaleX={item.flipX ? -1 : 1}
           scaleY={item.flipY ? -1 : 1}
-          crop={item.crop}
+          crop={drawnCrop}
           opacity={opacity}
           filters={filters}
           // Konva's own filters read these off the node (utils/adjustments).
@@ -391,14 +458,19 @@ function ImageNode({
             listening={false}
             // The node's own size, not item's: mid-resize it's the live box.
             sceneFunc={(ctx, node) => {
-              drawShapePath(
-                ctx as unknown as CanvasRenderingContext2D,
-                node.width(),
-                node.height(),
-                shape,
-                radius,
-                borderWidth / 2,
-              );
+              if (curved?.border) {
+                ctx.beginPath();
+                tracePoints(ctx as unknown as CanvasRenderingContext2D, curved.border);
+              } else {
+                drawShapePath(
+                  ctx as unknown as CanvasRenderingContext2D,
+                  node.width(),
+                  node.height(),
+                  shape,
+                  radius,
+                  borderWidth / 2,
+                );
+              }
               ctx.fillStrokeShape(node);
             }}
           />

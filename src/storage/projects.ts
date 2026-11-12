@@ -17,6 +17,8 @@ export interface SerializedState {
   items: CollageItem[];
   spacing: SpacingOptions;
   lastLayout: LayoutSpec | null;
+  /** Lock layout, as it was when saved. Absent in older saves: unlocked. */
+  layoutLocked?: boolean;
 }
 
 export interface ProjectMeta {

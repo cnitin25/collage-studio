@@ -24,6 +24,20 @@ never leave your device.
   direction (Masonry included). Suggested layouts are ranked for the current
   photo order (layouts place photos in order), so Shuffle re-ranks them — the
   panel says so.
+- **Curved and torn edges** — Layout → Edges gives the boundaries between
+  photos a shape, one setting for the whole collage: **Straight**, **Wave**
+  (smooth curves) or **Torn paper** (ragged rips with a rim of paper along
+  each one, white by default, any colour). The two sides of a gap bend
+  together, so the spacing stays about the same all the way along, and with
+  Spacing at 0 the rips of neighbouring photos meet. Sliders set how far the
+  edges bend (or how rough the rip is), the length of the curves and the
+  width of the paper rim; **New shape** draws the same style along a
+  different curve. A photo that reaches the edge of the canvas stays flush
+  with it. Curved edges need the layout locked: choosing a style turns
+  **Lock layout** on, and turning it off asks first, then puts the edges
+  back to straight (Undo brings back both). Rotated photos and circle, oval
+  and heart shapes keep their own outline. Exports show what the screen
+  shows.
 - **Per-photo editing** — crop (drag + zoom); adjustments for light
   (**exposure**, brightness, contrast, **highlights**, **shadows**), colour
   (**warmth** — colour temperature — **vibrance**, saturation, hue) and detail
@@ -92,7 +106,17 @@ never leave your device.
 - **Editor modes** — Snap, Lock layout, Swap, Lock ratio and Stay in crop are
   toggle buttons in the status bar (highlighted while on), so they stay
   visible even with the tools panel collapsed; on a phone they sit at the
-  foot of the Tools sheet.
+  foot of the Tools sheet. With Lock layout on, photos can't be moved,
+  resized or rotated and the arrangement stays as it is: the layout choices,
+  the suggestions, Shuffle, the alignment buttons, the size slider and the
+  canvas size are switched off, each saying why (Spacing still works), and a
+  selected photo keeps its outline, without handles. Text and stickers stay
+  free to move, resize and rotate, so captions can still be placed over a
+  locked collage; **Lock text and stickers too** (Layout panel) holds them
+  as well. Text or a sticker selected together with a photo is held with
+  it. Lock layout is saved with the project (and in an
+  exported project file), so a collage reopens locked or unlocked as it was
+  left; the other modes belong to the session.
 - **Command search** — the search box at the top of the tools panel stays
   pinned there while the panels scroll. On a phone it's behind a search
   button in the Tools sheet's header, so it doesn't take room from the panels.
@@ -375,7 +399,8 @@ src/                      unit tests sit next to the code they cover
                              importPhotos (import + progress), the photo
                              adjustments (adjustments.ts: each filter, and
                              the order they run in), warmth, scaleItem
-                             (scaling an item with its effects) and
+                             (scaling an item with its effects), edges
+                             (curved and torn photo outlines) and
                              appUpdate (service worker + update checks)
   components/
     StatusBar.tsx           selection/canvas info + the editor mode toggles
@@ -468,6 +493,10 @@ e2e/                        standalone Playwright project (its own
                              letter/line spacing, text and sticker opacity
     stickers.spec.ts         palette stickers drawn from their bundled images
                              (in exports too), other emoji as text, the credit
+    edges.spec.ts            curved and torn edges: locking the layout, the
+                             warning on unlock, the wave and the paper rim in
+                             exported pixels, shapes left alone, save and
+                             reopen, the controls on a phone
     helpers.ts               store access, generated test images, image metrics,
                              export pixel analysis
 .github/workflows/ci.yml     lint, type-check, e2e (Chromium, WebKit) and the
@@ -512,6 +541,12 @@ e2e/                        standalone Playwright project (its own
   off, and a photo zoomed so far that its centre is off the side of the
   stage keeps its rotate handle off it too: zoom out, or use the 90° rotate
   buttons.
+- Curved and torn edges are one style for the whole collage: a single
+  boundary can't be shaped by hand, and photos don't overlap or tilt as they
+  do in some torn-paper collage apps. Strong bends on short curves squeeze
+  and stretch a gap slightly along its length. While they're on, each photo
+  is drawn a few pixels larger than its box so the picture fills the bulges,
+  so it shows very slightly less of its edges than with straight ones.
 - Groups are flat — a group can't contain another group — and a layout
   arranges grouped photos like any others (the group stays a group).
 - Exposure stops each colour channel at white, as a camera does: a bright

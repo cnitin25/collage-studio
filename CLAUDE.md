@@ -45,7 +45,8 @@ specific to working here with Claude Code, or worth calling out twice.
   `refitCrop` over `coverCrop`, reference-based unsaved-changes tracking,
   blur radius in canvas pixels (Konva 10 scales it), the single blob-URL release subscription,
   `ColorInput` for colour pickers, `itemSize` for drawn sizes, `UI_OVERLAY`
-  for editor-only visuals, stage-relative zoom maths, memoized item nodes
+  for editor-only visuals, curved edges only on a locked layout (and the
+  fold-over limit in `utils/edges.ts`), stage-relative zoom maths, memoized item nodes
   that only ever get stable callbacks). Read them before changing those
   areas.
 

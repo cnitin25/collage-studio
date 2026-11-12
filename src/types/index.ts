@@ -141,9 +141,32 @@ export type BackgroundType = 'color' | 'gradient' | 'image' | 'pattern';
 
 export type PatternKind = 'dots' | 'grid' | 'stripes' | 'checker';
 
+export type EdgeKind = 'straight' | 'wave' | 'torn';
+
+/**
+ * The shape of the boundaries between photos, one setting for the whole
+ * collage. Drawn only while the layout is locked (utils/edges). The sliders
+ * are 0–100 and measured against the canvas's shorter side, so a collage
+ * looks the same at any canvas size.
+ */
+export interface EdgeStyle {
+  kind: EdgeKind;
+  /** how far the boundaries bend, and for torn paper how rough the rip is */
+  amount: number;
+  /** the length of one bend */
+  scale: number;
+  /** picks which curve: "New shape" changes it */
+  seed: number;
+  /** torn paper: the width of the paper showing along each rip */
+  rimWidth: number;
+  rimColor: string;
+}
+
 export interface CanvasConfig {
   width: number;
   height: number;
+  /** curved or torn photo boundaries; none (straight) when unset */
+  edges?: EdgeStyle;
   backgroundType: BackgroundType;
   backgroundColor: string;
 

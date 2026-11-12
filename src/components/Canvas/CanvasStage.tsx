@@ -4,19 +4,21 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { Stage, Layer, Group, Line, Rect, Shape, Transformer } from 'react-konva';
 import Konva from 'konva';
 import type { KonvaEventObject } from 'konva/lib/Node';
-import { useEditorStore } from '../../store/useEditorStore';
+import { selectionLocked, useEditorStore } from '../../store/useEditorStore';
 import ImageNode from './ImageNode';
 import TextNode from './TextNode';
 import StickerNode from './StickerNode';
 import Background from './Background';
 import SelectionActions from './SelectionActions';
 import { drawShapePath } from '../../utils/shapes';
+import { resolveEdges } from '../../utils/edges';
 import type { CollageItem, ImageItem } from '../../types';
 import { computeSnap, collectSnapTargets, nearestSnapTarget, type Box, type Guide } from '../../utils/snap';
 import { itemSize } from '../../utils/itemBox';
@@ -123,6 +125,12 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
   const croppingId = useEditorStore((s) => s.croppingId);
   const editingId = useEditorStore((s) => s.editingId);
   const layoutLocked = useEditorStore((s) => s.layoutLocked);
+  // Lock layout holds the photos; text and stickers only when it's set to.
+  const lockText = useEditorStore((s) => s.layoutLocked && s.lockTextEnabled);
+  // Something selected is locked: the selection keeps its outline and loses
+  // its handles. A selection moves as one (Konva drags every Transformer
+  // node, draggable or not), so text selected with a locked photo is held too.
+  const selLocked = useEditorStore(selectionLocked);
   const snapEnabled = useEditorStore((s) => s.snapEnabled);
   const swapModeEnabled = useEditorStore((s) => s.swapModeEnabled);
   const lockAspectEnabled = useEditorStore((s) => s.lockAspectEnabled);
@@ -140,6 +148,13 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
   const commitChange = useEditorStore((s) => s.commitChange);
   const swapItems = useEditorStore((s) => s.swapItems);
   const startEditingText = useEditorStore((s) => s.startEditingText);
+
+  // One object for every photo, new only when the edge style, the canvas size
+  // or the lock changes: the photos are memoized on it.
+  const edges = useMemo(
+    () => resolveEdges(canvas.edges, canvas.width, canvas.height, layoutLocked),
+    [canvas.edges, canvas.width, canvas.height, layoutLocked],
+  );
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<Konva.Stage>(null);
@@ -525,7 +540,9 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
     const tr = trRef.current;
     const stage = stageRef.current;
     if (!tr || !stage) return;
-    if (selectedIds.length === 0 || editingId || layoutLocked) {
+    // A locked selection still shows: the Transformer keeps its outline and
+    // loses its handles (below), and the items can't be dragged.
+    if (selectedIds.length === 0 || editingId) {
       tr.nodes([]);
       tr.getLayer()?.batchDraw();
       return;
@@ -682,7 +699,7 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
             }
           >
             <Background canvas={canvas} />
-            {items.map((item) => {
+            {items.map((item, index) => {
               if (item.type === 'text') {
                 return (
                   <TextNode
@@ -691,7 +708,7 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
                     // On touch, text is edited in a docked field and the
                     // node stays visible, updating live (TextEditOverlay).
                     isEditing={editingId === item.id && !coarsePointer}
-                    locked={layoutLocked}
+                    locked={lockText || (selLocked && selectedIds.includes(item.id))}
                     onSelect={onItemSelect}
                     inSelection={multi && selectedIds.includes(item.id)}
                     onChange={updateItem}
@@ -706,7 +723,7 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
                   <StickerNode
                     key={item.id}
                     item={item}
-                    locked={layoutLocked}
+                    locked={lockText || (selLocked && selectedIds.includes(item.id))}
                     onSelect={onItemSelect}
                     inSelection={multi && selectedIds.includes(item.id)}
                     onChange={updateItem}
@@ -727,6 +744,8 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
                   isCropping={croppingId === item.id}
                   isDropTarget={dropTargetId === item.id}
                   locked={layoutLocked}
+                  edges={edges}
+                  edgeKey={index}
                   onSelect={onItemSelect}
                   inSelection={multi && selectedIds.includes(item.id)}
                   onChange={updateItem}
@@ -804,13 +823,13 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
 
           <Transformer
             ref={trRef}
-            rotateEnabled={!isCroppingSelected}
+            rotateEnabled={!isCroppingSelected && !selLocked}
             rotationSnaps={ROTATION_SNAPS}
             rotationSnapTolerance={4}
             // Several items scale together from the corners, keeping their shapes.
             keepRatio={multi || lockRatio}
             enabledAnchors={
-              isCroppingSelected
+              isCroppingSelected || selLocked
                 ? []
                 : multi
                   ? CORNER_ANCHORS
@@ -835,7 +854,8 @@ const CanvasStage = forwardRef<CanvasHandle, CanvasStageProps>(function CanvasSt
             anchorStyleFunc={coarsePointer ? touchAnchorStyle : undefined}
             padding={coarsePointer ? TOUCH_ANCHOR_SIZE / 2 : 0}
             borderStroke="#ff7a59"
-            borderStrokeWidth={isCroppingSelected ? 3 : 1}
+            // Heavier when it's all there is to show the selection by.
+            borderStrokeWidth={isCroppingSelected ? 3 : selLocked ? 2 : 1}
             borderDash={[4, 4]}
             boundBoxFunc={(oldBox, newBox) => {
               // Text only resizes horizontally (see TEXT_ANCHORS above), so its

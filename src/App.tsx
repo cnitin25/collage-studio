@@ -19,6 +19,7 @@ import {
   hasUnsavedChanges,
   needsSaving,
   savedRefOf,
+  selectionLocked,
 } from './store/useEditorStore';
 import { useThemeStore } from './store/useThemeStore';
 import { importPhotos, withBusy } from './utils/importPhotos';
@@ -53,7 +54,13 @@ async function saveCurrent(thumbnail: string | undefined) {
     result = await saveProject({
       id: st.currentProjectId,
       name: st.projectName.trim() || DEFAULT_PROJECT_NAME,
-      state: { canvas: st.canvas, items: st.items, spacing: st.spacing, lastLayout: st.lastLayout },
+      state: {
+        canvas: st.canvas,
+        items: st.items,
+        spacing: st.spacing,
+        lastLayout: st.lastLayout,
+        layoutLocked: st.layoutLocked,
+      },
       thumbnail,
     });
   } finally {
@@ -402,7 +409,7 @@ export default function App() {
         else select(null);
       } else if (e.key.startsWith('Arrow')) {
         const st = useEditorStore.getState();
-        if (st.selectedIds.length === 0 || st.layoutLocked || st.croppingId || st.editingId) return;
+        if (st.selectedIds.length === 0 || selectionLocked(st) || st.croppingId || st.editingId) return;
         e.preventDefault();
         const step = e.shiftKey ? 10 : 1;
         const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;

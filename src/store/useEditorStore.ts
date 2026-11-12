@@ -4,6 +4,8 @@ import type { Draft } from 'immer';
 import type {
   CanvasConfig,
   CollageItem,
+  EdgeKind,
+  EdgeStyle,
   EnhancePresetId,
   ImageItem,
   ImageStyle,
@@ -15,6 +17,7 @@ import type { ImageLoadFailure } from '../utils/loadImage';
 import type { LayoutSpec, SpacingOptions } from '../layout/types';
 import { computeLayout } from '../layout/strategies';
 import { coverCrop, refitCrop } from '../utils/cover';
+import { DEFAULT_EDGES, EDGE_KINDS, hasEdges } from '../utils/edges';
 import { itemSize } from '../utils/itemBox';
 import { scaledBy } from '../utils/scaleItem';
 import { FRAMES, type FrameId } from '../style/frames';
@@ -61,6 +64,8 @@ export interface SavedRef {
   spacing: SpacingOptions;
   lastLayout: LayoutSpec | null;
   projectName: string;
+  /** Saved with the project: curved edges only show while it's on. */
+  layoutLocked: boolean;
 }
 
 interface EditorState {
@@ -93,6 +98,11 @@ interface EditorState {
   snapEnabled: boolean;
   swapModeEnabled: boolean;
   lockAspectEnabled: boolean;
+  /**
+   * Lock layout holds text and stickers too. Off by default: the lock is for
+   * the photo arrangement, and captions stay free to place over it.
+   */
+  lockTextEnabled: boolean;
   autoSaveEnabled: boolean;
   importFailures: ImageLoadFailure[];
   savedRef: SavedRef;
@@ -176,6 +186,15 @@ interface EditorState {
   requestPanel: (title: string, anchor?: string) => void;
 
   setSpacingLive: (patch: Partial<SpacingOptions>) => void;
+  /**
+   * Choose the shape of the boundaries between photos. Anything but straight
+   * turns Lock layout on: curved edges are only drawn while it is.
+   */
+  setEdgeKind: (kind: EdgeKind) => void;
+  /** Change the edge style without recording history (sliders, the rim colour). */
+  setEdgesLive: (patch: Partial<Omit<EdgeStyle, 'kind'>>) => void;
+  /** A different curve of the same style. */
+  rerollEdges: () => void;
   /** Select an item — with its whole group — or nothing. */
   select: (id: string | null) => void;
   /** Add an item (and its group) to the selection, or take it out. */
@@ -202,10 +221,15 @@ interface EditorState {
   alignItems: (anchor: 'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom') => void;
   setView: (scale: number, x: number, y: number) => void;
   resetView: () => void;
+  /**
+   * Unlocking a collage with curved edges puts them back to straight, as one
+   * undo step (ModeToggles asks first). Undoing it locks the layout again.
+   */
   setLayoutLocked: (v: boolean) => void;
   setSnapEnabled: (v: boolean) => void;
   setSwapModeEnabled: (v: boolean) => void;
   setLockAspectEnabled: (v: boolean) => void;
+  setLockTextEnabled: (v: boolean) => void;
   setAutoSaveEnabled: (v: boolean) => void;
   setImportFailures: (failures: ImageLoadFailure[]) => void;
   setBusyMessage: (message: string | null) => void;
@@ -264,7 +288,14 @@ function renameProjectDraft(s: Draft<EditorState>, name: string): void {
 const HISTORY_LIMIT = 60;
 
 export function savedRefOf(s: SavedRef): SavedRef {
-  return { items: s.items, canvas: s.canvas, spacing: s.spacing, lastLayout: s.lastLayout, projectName: s.projectName };
+  return {
+    items: s.items,
+    canvas: s.canvas,
+    spacing: s.spacing,
+    lastLayout: s.lastLayout,
+    projectName: s.projectName,
+    layoutLocked: s.layoutLocked,
+  };
 }
 
 /**
@@ -284,7 +315,8 @@ export function hasUnsavedChanges(s: SavedRef & { savedRef: SavedRef }): boolean
     s.canvas !== r.canvas ||
     s.spacing !== r.spacing ||
     s.lastLayout !== r.lastLayout ||
-    s.projectName !== r.projectName
+    s.projectName !== r.projectName ||
+    s.layoutLocked !== r.layoutLocked
   );
 }
 
@@ -337,6 +369,24 @@ function withGroup(items: readonly CollageItem[], id: string): string[] {
 function selectedItems(s: Pick<EditorState, 'items' | 'selectedIds'>): CollageItem[] {
   const ids = new Set(s.selectedIds);
   return s.items.filter((i) => ids.has(i.id));
+}
+
+type LockState = Pick<EditorState, 'layoutLocked' | 'lockTextEnabled'>;
+
+/**
+ * Whether Lock layout holds this item in place. Photos always, while it's on;
+ * text and stickers only when the lock is set to include them.
+ */
+export function isItemLocked(s: LockState, item: Pick<CollageItem, 'type'>): boolean {
+  return s.layoutLocked && (s.lockTextEnabled || item.type === 'image');
+}
+
+/**
+ * Whether the selection can't be moved, resized or turned: something in it is
+ * locked. A selection moves as one, so one locked photo holds the rest.
+ */
+export function selectionLocked(s: LockState & Pick<EditorState, 'items' | 'selectedIds'>): boolean {
+  return s.layoutLocked && selectedItems(s).some((it) => isItemLocked(s, it));
 }
 
 /** The selected photos, in stacking order: what the bulk photo edits act on. */
@@ -412,6 +462,14 @@ function pushStep(s: Draft<EditorState>, prev: Snapshot, label: string): void {
   s.historyLabels.push(label);
   s.future = [];
   s.futureLabels = [];
+}
+
+/**
+ * Curved edges are only ever drawn on a locked layout. Whatever brings them
+ * back (undo, redo, opening a project) brings the lock back with them.
+ */
+function lockForEdges(s: Draft<EditorState>): void {
+  if (hasEdges(s.canvas)) s.layoutLocked = true;
 }
 
 /** Photos that opened without their image: nothing was stored for them (openProject). */
@@ -537,6 +595,7 @@ export const useEditorStore = create<EditorState>()(
     snapEnabled: true,
     swapModeEnabled: true,
     lockAspectEnabled: false,
+    lockTextEnabled: false,
     autoSaveEnabled: storedAutoSave(),
     importFailures: [],
     savedRef: {
@@ -545,6 +604,7 @@ export const useEditorStore = create<EditorState>()(
       spacing: DEFAULT_SPACING,
       lastLayout: null,
       projectName: DEFAULT_PROJECT_NAME,
+      layoutLocked: false,
     },
     lastSavedAt: null,
     busyMessage: null,
@@ -823,6 +883,8 @@ export const useEditorStore = create<EditorState>()(
     setCanvasSize: (width, height) => {
       const label = 'Canvas size';
       const { width: w, height: h } = get().canvas;
+      // A new size places every photo again, which a locked layout refuses.
+      if (get().layoutLocked) return;
       if (w === width && h === height) return;
       const prev = snapshot(get());
       set((s) => {
@@ -866,6 +928,9 @@ export const useEditorStore = create<EditorState>()(
 
     applyLayout: (spec) => {
       const label = 'Layout';
+      // A locked layout stays as it is, whoever asks (the panel disables its
+      // buttons too).
+      if (get().layoutLocked) return;
       if (get().items.some((i) => i.type === 'image') === false) return;
       const prev = snapshot(get());
       set((s) => {
@@ -879,7 +944,7 @@ export const useEditorStore = create<EditorState>()(
       get().items.forEach((it, idx) => {
         if (it.type === 'image') imageIndices.push(idx);
       });
-      if (imageIndices.length < 2) return;
+      if (imageIndices.length < 2 || get().layoutLocked) return;
 
       const prev = snapshot(get());
       set((s) => {
@@ -1151,6 +1216,38 @@ export const useEditorStore = create<EditorState>()(
         if (s.lastLayout) layoutToDraft(s, s.lastLayout);
       }),
 
+    setEdgeKind: (kind) => {
+      const st = get();
+      if ((st.canvas.edges?.kind ?? 'straight') === kind) return;
+      const label = `Edges: ${EDGE_KINDS.find((k) => k.kind === kind)?.label ?? kind}`;
+      const prev = snapshot(st);
+      set((s) => {
+        pushStep(s, prev, label);
+        s.canvas.edges = { ...(s.canvas.edges ?? DEFAULT_EDGES), kind };
+        if (kind !== 'straight') {
+          s.layoutLocked = true;
+          s.croppingId = null;
+        }
+      });
+    },
+
+    setEdgesLive: (patch) =>
+      set((s) => {
+        s.canvas.edges = { ...(s.canvas.edges ?? DEFAULT_EDGES), ...patch };
+      }),
+
+    rerollEdges: () => {
+      const st = get();
+      if (!hasEdges(st.canvas)) return;
+      const prev = snapshot(st);
+      set((s) => {
+        pushStep(s, prev, 'New edge shape');
+        const edges = s.canvas.edges ?? DEFAULT_EDGES;
+        // Never the same seed twice running.
+        s.canvas.edges = { ...edges, seed: (edges.seed + 1 + Math.floor(Math.random() * 9973)) % 100000 };
+      });
+    },
+
     select: (id) =>
       set((s) => {
         if (s.editingId && s.editingId !== id) s.editingId = null;
@@ -1216,7 +1313,7 @@ export const useEditorStore = create<EditorState>()(
 
     distributeSelection: (axis) => {
       const sel = selectedItems(get());
-      if (sel.length < 3) return;
+      if (sel.length < 3 || selectionLocked(get())) return;
       const boxes = sel.map((it) => ({ id: it.id, ...boundsOf(it) }));
       const [lo, hi] = axis === 'x' ? (['left', 'right'] as const) : (['top', 'bottom'] as const);
       boxes.sort((a, b) => a[lo] - b[lo]);
@@ -1275,13 +1372,21 @@ export const useEditorStore = create<EditorState>()(
         renameProjectDraft(s, name);
       }),
 
-    setLayoutLocked: (v) =>
+    setLayoutLocked: (v) => {
+      const st = get();
+      const dropsEdges = !v && hasEdges(st.canvas);
+      const prev = snapshot(st);
       set((s) => {
+        if (dropsEdges && s.canvas.edges) {
+          pushStep(s, prev, 'Unlock layout');
+          s.canvas.edges = { ...s.canvas.edges, kind: 'straight' };
+        }
         s.layoutLocked = v;
         if (v) {
           s.croppingId = null;
         }
-      }),
+      });
+    },
 
 
     setSnapEnabled: (v) =>
@@ -1292,6 +1397,11 @@ export const useEditorStore = create<EditorState>()(
     setSwapModeEnabled: (v) =>
       set((s) => {
         s.swapModeEnabled = v;
+      }),
+
+    setLockTextEnabled: (v) =>
+      set((s) => {
+        s.lockTextEnabled = v;
       }),
 
     setLockAspectEnabled: (v) =>
@@ -1335,6 +1445,9 @@ export const useEditorStore = create<EditorState>()(
         s.importFailures = missingPhotos(state.items, name);
         s.spacing = state.spacing;
         s.lastLayout = state.lastLayout;
+        // Projects saved before the lock was stored open unlocked.
+        s.layoutLocked = state.layoutLocked === true;
+        lockForEdges(s);
         setSelection(s, []);
         s.croppingId = null;
         s.editingId = null;
@@ -1356,6 +1469,7 @@ export const useEditorStore = create<EditorState>()(
         s.items = [];
         s.spacing = { ...DEFAULT_SPACING };
         s.lastLayout = null;
+        s.layoutLocked = false;
         setSelection(s, []);
         s.croppingId = null;
         s.editingId = null;
@@ -1393,6 +1507,7 @@ export const useEditorStore = create<EditorState>()(
         s.canvas = prev.canvas;
         s.spacing = prev.spacing;
         s.lastLayout = prev.lastLayout;
+        lockForEdges(s);
         keepLiveSelection(s);
         s.editingId = null;
         s._pending = null;
@@ -1412,6 +1527,7 @@ export const useEditorStore = create<EditorState>()(
         s.canvas = next.canvas;
         s.spacing = next.spacing;
         s.lastLayout = next.lastLayout;
+        lockForEdges(s);
         keepLiveSelection(s);
         s.editingId = null;
         s._pending = null;
@@ -1435,7 +1551,7 @@ export const useEditorStore = create<EditorState>()(
     rotateItem: (id, deltaDeg) => {
       const label = deltaDeg > 0 ? 'Rotate right' : 'Rotate left';
       const item = get().items.find((i) => i.id === id);
-      if (!item) return;
+      if (!item || isItemLocked(get(), item)) return;
       const prev = snapshot(get());
       set((s) => {
         pushStep(s, prev, label);
@@ -1463,7 +1579,7 @@ export const useEditorStore = create<EditorState>()(
     nudgeSelected: (dx, dy) => {
       const st = get();
       const ids = new Set(selectedItems(st).map((i) => i.id));
-      if (ids.size === 0) return;
+      if (ids.size === 0 || selectionLocked(st)) return;
       // The same selection keeps extending one step.
       const id = [...ids].join(',');
       const now = performance.now();
@@ -1500,7 +1616,7 @@ export const useEditorStore = create<EditorState>()(
 
     alignItems: (anchor) => {
       const sel = selectedItems(get());
-      if (sel.length === 0) return;
+      if (sel.length === 0 || selectionLocked(get())) return;
       // The drawn box (a text box is as tall as all its wrapped lines; a
       // rotated item covers its rotated corners).
       const boxes = new Map(sel.map((it) => [it.id, boundsOf(it)]));

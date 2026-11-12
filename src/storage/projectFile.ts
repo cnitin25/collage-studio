@@ -5,6 +5,8 @@ import type {
   CanvasConfig,
   ClipShape,
   CollageItem,
+  EdgeKind,
+  EdgeStyle,
   EnhancePresetId,
   ImageFilters,
   ImageItem,
@@ -28,6 +30,7 @@ interface ProjectFile {
   canvas: CanvasConfig;
   spacing: SpacingOptions;
   lastLayout: LayoutSpec | null;
+  layoutLocked: boolean;
   items: CollageItem[]; // image items carry `src` as an embedded base64 data URL
 }
 
@@ -89,8 +92,9 @@ export async function exportProjectFile(args: {
   items: CollageItem[];
   spacing: SpacingOptions;
   lastLayout: LayoutSpec | null;
+  layoutLocked: boolean;
 }): Promise<void> {
-  const { name, canvas, items, spacing, lastLayout } = args;
+  const { name, canvas, items, spacing, lastLayout, layoutLocked } = args;
 
   // Each image source becomes a placeholder; the random nonce keeps one from
   // ever matching text the user typed.
@@ -110,6 +114,7 @@ export async function exportProjectFile(args: {
     },
     spacing,
     lastLayout,
+    layoutLocked,
     items: items.map((it) => (it.type === 'image' ? { ...it, src: placeholder(it.src), assetId: undefined } : { ...it })),
   };
 
@@ -136,6 +141,7 @@ export interface ImportedProject {
   items: CollageItem[];
   spacing: SpacingOptions;
   lastLayout: LayoutSpec | null;
+  layoutLocked: boolean;
   /** Items (and a background) left out, each with the reason. */
   skipped: SkippedPart[];
 }
@@ -186,6 +192,7 @@ const BACKGROUND_TYPES = members<BackgroundType>({ color: true, gradient: true, 
 const PATTERN_KINDS = members<PatternKind>({ dots: true, grid: true, stripes: true, checker: true });
 const BORDER_STYLES = members<BorderStyle>({ solid: true, dashed: true, dotted: true, glyph: true });
 const CLIP_SHAPES = members<ClipShape>({ rect: true, circle: true, ellipse: true, heart: true });
+const EDGE_KIND_NAMES = members<EdgeKind>({ straight: true, wave: true, torn: true });
 const ALIGNS = members<TextAlign>({ left: true, center: true, right: true });
 const PRESET_IDS = members<EnhancePresetId>({
   brighten: true,
@@ -284,9 +291,20 @@ const TEXT: Readers<Omit<TextItem, keyof BaseItem>> = {
 
 const STICKER: Readers<Omit<StickerItem, keyof BaseItem>> = { emoji: str, fontSize: pos };
 
+const EDGES: Readers<EdgeStyle> = {
+  kind: oneOf(EDGE_KIND_NAMES),
+  amount: within(0, 100),
+  scale: within(0, 100),
+  seed: (v) => (isNum(v) ? Math.round(v) : undefined),
+  rimWidth: within(0, 100),
+  rimColor: str,
+};
+
 const CANVAS: Readers<Omit<CanvasConfig, 'backgroundImageSrc' | 'backgroundAssetId'>> = {
   width: pos,
   height: pos,
+  // All of it or none: a half-read style falls back to straight edges.
+  edges: (v) => readWhole(v, EDGES),
   backgroundType: oneOf(BACKGROUND_TYPES),
   backgroundColor: str,
   gradientFrom: str,
@@ -470,6 +488,8 @@ export async function importProjectFile(file: File): Promise<ImportedProject> {
     items,
     spacing,
     lastLayout: layout.type ? { ...layout, type: layout.type } : null,
+    // Curved edges are only drawn locked, so a file with them opens locked.
+    layoutLocked: raw.layoutLocked === true || (!!canvas.edges && canvas.edges.kind !== 'straight'),
     skipped,
   };
 }

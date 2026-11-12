@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import type Konva from 'konva';
-import { selectedPhotos, useEditorStore } from '../../store/useEditorStore';
+import { selectedPhotos, selectionLocked, useEditorStore } from '../../store/useEditorStore';
 import { COARSE_QUERY, useMediaQuery } from '../../hooks/useMediaQuery';
 import { MOD } from '../../utils/platform';
 import ToolButton from '../ui/ToolButton';
@@ -40,7 +40,9 @@ export default function SelectionActions({
   const removeSelected = useEditorStore((s) => s.removeSelected);
   const coarse = useMediaQuery(COARSE_QUERY);
   const ref = useRef<HTMLDivElement>(null);
-  const shown = count > 1 && !coarse;
+  // Not for a locked selection: aligning and distributing would move it.
+  const locked = useEditorStore(selectionLocked);
+  const shown = count > 1 && !coarse && !locked;
 
   useEffect(() => {
     if (!shown) return;

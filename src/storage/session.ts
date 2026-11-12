@@ -80,7 +80,13 @@ export async function saveRecoveryCopy(): Promise<string | null> {
   await saveProject({
     id: uid('proj'),
     name,
-    state: { canvas: st.canvas, items: st.items, spacing: st.spacing, lastLayout: st.lastLayout },
+    state: {
+      canvas: st.canvas,
+      items: st.items,
+      spacing: st.spacing,
+      lastLayout: st.lastLayout,
+      layoutLocked: st.layoutLocked,
+    },
   });
   return name;
 }
