@@ -3,7 +3,12 @@ import { readFileSync } from 'node:fs';
 import { act, addImage, state } from './helpers';
 
 /** The parts of an exported project file these specs read. */
-type ExportedFile = { items: { type: string; src?: string }[]; canvas: { backgroundImageSrc?: string } };
+type ExportedFile = {
+  fileVersion: number;
+  items: { type: string; src?: string }[];
+  canvas: { backgroundImageSrc?: string };
+  assets: string[];
+};
 
 // Portable project files (.collagestudio.json): only what's embedded in the
 // file is opened, a damaged or newer file is refused or trimmed with a
@@ -115,8 +120,11 @@ test('a project file carries every photo and an unused background, and opens the
   const path = (await download.path());
   const file = JSON.parse(readFileSync(path, 'utf-8')) as ExportedFile;
   expect(file.items.map((i) => i.type)).toEqual(['image', 'image', 'text']);
-  for (const it of file.items.filter((i) => i.type === 'image')) expect(it.src).toMatch(/^data:image\//);
-  expect(file.canvas.backgroundImageSrc).toMatch(/^data:image\//);
+  // Each photo once; the background is the first photo again, not a third copy.
+  expect(file.items.map((i) => i.src)).toEqual(['asset:0', 'asset:1', undefined]);
+  expect(file.canvas.backgroundImageSrc).toBe('asset:0');
+  expect(file.assets).toHaveLength(2);
+  for (const asset of file.assets) expect(asset).toMatch(/^data:image\//);
 
   page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'New project' }).click();
@@ -130,4 +138,37 @@ test('a project file carries every photo and an unused background, and opens the
   });
   expect(sizes).toHaveLength(3);
   for (const size of sizes) expect(size).toBeGreaterThan(100);
+});
+
+test('a photo used many times is written to the project file once', async ({ page }) => {
+  // The same picture three ways: added, added again (a second object URL
+  // with the same bytes), and duplicated on the canvas.
+  const first = await addImage(page, 'photo', 600, 400);
+  await addImage(page, 'photo', 600, 400);
+  await act(page, `s.select('${first}'); s.duplicateSelected()`);
+  await addImage(page, 'solid', 200, 300, '#0000ff');
+  expect(await state<number>(page, 's.items.length')).toBe(4);
+  expect(await state<number>(page, 'new Set(s.items.map((i) => i.src)).size'), 'three object URLs').toBe(3);
+
+  await page.locator('.toolbar-secondary').getByRole('button', { name: 'Projects', exact: true }).click();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /Export file/ }).click(),
+  ]);
+  const path = await download.path();
+  const file = JSON.parse(readFileSync(path, 'utf-8')) as ExportedFile;
+  expect(file.fileVersion).toBe(2);
+  expect(file.assets).toHaveLength(2);
+  const refs = file.items.map((i) => i.src);
+  expect(new Set(refs)).toEqual(new Set(['asset:0', 'asset:1']));
+  expect(refs.filter((r) => r === 'asset:0')).toHaveLength(3);
+
+  // Opened again, the copies share one image — so a save stores it once too.
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: 'New project' }).click();
+  await page.locator('.toolbar-secondary').getByRole('button', { name: 'Projects', exact: true }).click();
+  await page.locator('.modal input[type=file]').setInputFiles(path);
+  await expect.poll(() => state<number>(page, 's.items.length')).toBe(4);
+  expect(await state<number>(page, 'new Set(s.items.map((i) => i.src)).size')).toBe(2);
+  expect(await state<number>(page, 'new Set(s.items.map((i) => i.assetId)).size')).toBe(2);
 });

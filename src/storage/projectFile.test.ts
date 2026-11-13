@@ -4,6 +4,7 @@ import { importProjectFile } from './projectFile';
 
 // A 1x1 PNG, embedded the way an exported project file carries photos.
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+const OTHER_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
 const photo = (extra: Record<string, unknown> = {}) => ({
   id: 'img_old',
@@ -47,7 +48,7 @@ describe('importProjectFile refuses', () => {
   });
 
   it('a project saved by a newer version', async () => {
-    await expect(open(project({ fileVersion: 2 }))).rejects.toThrow('newer version');
+    await expect(open(project({ fileVersion: 3 }))).rejects.toThrow('newer version');
   });
 
   it('a canvas without a usable size', async () => {
@@ -68,6 +69,35 @@ describe('importProjectFile reads', () => {
     expect(img.src).toMatch(/^blob:/);
     expect(img.assetId).toMatch(/^asset_/);
     expect((await (await fetch(img.src)).blob()).size).toBeGreaterThan(50);
+  });
+
+  it('photos kept once in the file, sharing one image between the items that show it', async () => {
+    const out = await open(
+      project({
+        fileVersion: 2,
+        canvas: { width: 1080, height: 1080, backgroundType: 'image', backgroundImageSrc: 'asset:1' },
+        items: [photo({ src: 'asset:0' }), photo({ src: 'asset:1' }), photo({ src: 'asset:0' })],
+        assets: [PNG, OTHER_PNG],
+      }),
+    );
+    expect(out.skipped).toEqual([]);
+    const [a, b, c] = out.items as ImageItem[];
+    expect(a.src).toMatch(/^blob:/);
+    expect(c.src).toBe(a.src);
+    expect(c.assetId).toBe(a.assetId);
+    expect(c.id).not.toBe(a.id);
+    expect(b.src).not.toBe(a.src);
+    expect(b.assetId).not.toBe(a.assetId);
+    expect(out.canvas.backgroundImageSrc).toBe(b.src);
+    expect(out.canvas.backgroundAssetId).toBe(b.assetId);
+  });
+
+  it('an older file that repeats a photo in every item, opening each distinct photo once', async () => {
+    const out = await open(project({ items: [photo(), photo({ src: OTHER_PNG }), photo()] }));
+    const [a, b, c] = out.items as ImageItem[];
+    expect(c.src).toBe(a.src);
+    expect(c.assetId).toBe(a.assetId);
+    expect(b.src).not.toBe(a.src);
   });
 
   it('text and stickers, filling in what an older file leaves out', async () => {
@@ -165,6 +195,23 @@ describe('importProjectFile leaves out and reports', () => {
     const out = await open(project({ items: [photo({ src: 'https://example.com/a.jpg' })] }));
     expect(out.items).toEqual([]);
     expect(out.skipped).toEqual([{ name: 'Photo 1', reason: expect.stringContaining('outside address') as string }]);
+  });
+
+  it('a photo pointing at an entry the file does not have, or at one that is not an embedded image', async () => {
+    const out = await open(
+      project({
+        fileVersion: 2,
+        items: [photo({ src: 'asset:5' }), photo({ src: 'asset:0' }), photo({ src: 'asset:1' }), photo({ src: '' })],
+        assets: ['https://example.com/a.jpg', 42],
+      }),
+    );
+    expect(out.items).toEqual([]);
+    expect(out.skipped.map((s) => s.reason)).toEqual([
+      "The photo isn't in the file.",
+      expect.stringContaining('outside address') as string,
+      "The photo isn't in the file.",
+      "The photo isn't in the file.",
+    ]);
   });
 
   it('a photo whose size or position is missing', async () => {

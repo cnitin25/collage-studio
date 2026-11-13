@@ -124,8 +124,9 @@ test('an exported project file carries the background image, and importing resto
     page.getByRole('button', { name: /Export file/ }).click(),
   ]);
   const path = (await download.path());
-  const file = JSON.parse(readFileSync(path, 'utf-8')) as { canvas: { backgroundImageSrc?: string } };
-  expect(file.canvas.backgroundImageSrc).toMatch(/^data:image\//);
+  const file = JSON.parse(readFileSync(path, 'utf-8')) as { canvas: { backgroundImageSrc?: string }; assets: string[] };
+  expect(file.canvas.backgroundImageSrc).toBe('asset:0');
+  expect(file.assets[0]).toMatch(/^data:image\//);
 
   // Start over, then import the file.
   page.once('dialog', (d) => d.accept());

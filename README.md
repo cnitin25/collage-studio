@@ -160,7 +160,10 @@ never leave your device.
     original.
 - **Project files** — a project can also be exported to/imported from a
   single portable `.json` file (photos and background image embedded) for
-  backup or moving to another browser/device. Only images embedded in the
+  backup or moving to another browser/device. Each distinct photo is written
+  to the file once, however many times the collage uses it — copies of a
+  photo, or the same picture added again, don't multiply the file's size —
+  and files made before that still open. Only images embedded in the
   file are opened: a file that points a photo at a web address can't make
   the app fetch anything. A file from a newer version is refused with a
   clear message, and anything in a damaged file that can't be drawn is left

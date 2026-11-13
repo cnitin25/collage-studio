@@ -21,21 +21,32 @@ import type { LayoutSpec, LayoutType, SpacingOptions } from '../layout/types';
 import { uid } from '../utils/id';
 import { downloadBlob } from '../utils/exportStage';
 
-const FILE_VERSION = 1;
+/**
+ * Version 1 embedded a photo's data URL in every item showing it, so a photo
+ * used fifteen times was written fifteen times. Version 2 writes each distinct
+ * photo once, in `assets`, and items point at it. Both are read.
+ */
+const FILE_VERSION = 2;
 
 interface ProjectFile {
   fileVersion: number;
   name: string;
   exportedAt: number;
+  /** `backgroundImageSrc` is a reference into `assets`, as an item's `src` is. */
   canvas: CanvasConfig;
   spacing: SpacingOptions;
   lastLayout: LayoutSpec | null;
   layoutLocked: boolean;
-  items: CollageItem[]; // image items carry `src` as an embedded base64 data URL
+  /** An image item's `src` is "asset:<index into assets>", or '' if it couldn't be read. */
+  items: CollageItem[];
+  /** Each distinct photo once, as a base64 data URL. */
+  assets: string[];
 }
 
 /** The only image source a file may carry: one embedded in it. */
 const EMBEDDED_IMAGE = /^data:image\/[a-z0-9.+-]+;base64,/i;
+/** An item's (or the background's) pointer to an entry of the file's `assets`. */
+const ASSET_REF = /^asset:(\d+)$/;
 
 function blobToDataURL(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -46,15 +57,24 @@ function blobToDataURL(blob: Blob): Promise<string> {
   });
 }
 
-/** Embed a (blob:) image URL as a data URL; undefined if it can't be read. */
-async function embedImage(src: string | undefined): Promise<string | undefined> {
-  if (!src) return undefined;
+/** The image behind a (blob:) URL; undefined if it can't be read. */
+async function readImage(src: string): Promise<Blob | undefined> {
   try {
-    const blob = await fetch(src).then((r) => r.blob());
-    return await blobToDataURL(blob);
+    return await fetch(src).then((r) => r.blob());
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether two images are the same file. The same picture added twice has two
+ * object URLs, so the URL alone doesn't tell.
+ */
+async function sameBytes(a: Blob, b: Blob): Promise<boolean> {
+  if (a.size !== b.size || a.type !== b.type) return false;
+  const [x, y] = (await Promise.all([a.arrayBuffer(), b.arrayBuffer()])).map((buf) => new Uint8Array(buf));
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
 }
 
 /**
@@ -82,6 +102,9 @@ function slugify(name: string): string {
  * in-browser Projects list (IndexedDB), this file lives wherever the user
  * saves it and can be reopened on any device/browser via "Import file".
  *
+ * A photo is embedded once however many items show it: copies of an item
+ * share its URL, and the same picture added again is matched by its bytes.
+ *
  * The photos go into the file as separate Blob parts, one at a time, rather
  * than spliced into one JSON string: base64 inflates each by a third, and one
  * string holding every photo at once could exhaust a phone's memory.
@@ -96,11 +119,36 @@ export async function exportProjectFile(args: {
 }): Promise<void> {
   const { name, canvas, items, spacing, lastLayout, layoutLocked } = args;
 
-  // Each image source becomes a placeholder; the random nonce keeps one from
-  // ever matching text the user typed.
+  // The distinct photos, and each source URL's reference to its one. A photo
+  // that can't be read is referenced as empty; importing reports it.
+  const assets: Blob[] = [];
+  const refs = new Map<string, string>();
+  const refFor = async (src: string | undefined): Promise<string> => {
+    if (!src) return '';
+    let ref = refs.get(src);
+    if (ref === undefined) {
+      const image = await readImage(src);
+      if (image) {
+        let i = 0;
+        while (i < assets.length && !(await sameBytes(assets[i], image))) i++;
+        if (i === assets.length) assets.push(image);
+        ref = `asset:${i}`;
+      } else {
+        ref = '';
+      }
+      refs.set(src, ref);
+    }
+    return ref;
+  };
+
+  const fileItems: CollageItem[] = [];
+  for (const it of items) {
+    fileItems.push(it.type === 'image' ? { ...it, src: await refFor(it.src), assetId: undefined } : { ...it });
+  }
+
+  // Each photo's place in the JSON is held by a placeholder; the random nonce
+  // keeps one from ever matching text the user typed.
   const nonce = Math.random().toString(36).slice(2, 10);
-  const sources: (string | undefined)[] = [];
-  const placeholder = (src: string | undefined) => `@@asset-${nonce}-${sources.push(src) - 1}@@`;
 
   const file: ProjectFile = {
     fileVersion: FILE_VERSION,
@@ -109,21 +157,21 @@ export async function exportProjectFile(args: {
     // Kept while another background type is showing, as a save keeps it.
     canvas: {
       ...canvas,
-      backgroundImageSrc: canvas.backgroundImageSrc ? placeholder(canvas.backgroundImageSrc) : undefined,
+      backgroundImageSrc: canvas.backgroundImageSrc ? await refFor(canvas.backgroundImageSrc) : undefined,
       backgroundAssetId: undefined,
     },
     spacing,
     lastLayout,
     layoutLocked,
-    items: items.map((it) => (it.type === 'image' ? { ...it, src: placeholder(it.src), assetId: undefined } : { ...it })),
+    items: fileItems,
+    assets: assets.map((_, i) => `@@asset-${nonce}-${i}@@`),
   };
 
-  // Split around the (quoted) placeholders: odd pieces are source indices.
+  // Split around the (quoted) placeholders: odd pieces are asset indices.
   const pieces = JSON.stringify(file).split(new RegExp(`"@@asset-${nonce}-(\\d+)@@"`));
   let blob = new Blob([pieces[0]], { type: 'application/json' });
   for (let k = 1; k < pieces.length; k += 2) {
-    // A photo that can't be read is written as empty; importing reports it.
-    const data = (await embedImage(sources[Number(pieces[k])])) ?? '';
+    const data = await blobToDataURL(assets[Number(pieces[k])]).catch(() => '');
     blob = new Blob([blob, JSON.stringify(data), pieces[k + 1]], { type: 'application/json' });
   }
   downloadBlob(blob, `${slugify(name)}.collagestudio.json`);
@@ -355,6 +403,25 @@ export async function importProjectFile(file: File): Promise<ImportedProject> {
     throw new Error("This project's canvas size is missing or not valid.");
   }
 
+  // What a `src` stands for: the entry of `assets` it points at (version 2),
+  // or itself (version 1 carried the data URL in the item).
+  const assets: unknown[] = Array.isArray(raw.assets) ? raw.assets : [];
+  const embedded = (ref: unknown): unknown => {
+    const m = isStr(ref) ? ASSET_REF.exec(ref) : null;
+    return m ? assets[Number(m[1])] : ref;
+  };
+  // Each distinct photo is opened once and shared by every item showing it,
+  // as copies of an item share one — so it's also stored once when saved.
+  // Keyed by the data itself, which un-duplicates a version 1 file too.
+  const opened = new Map<string, { src: string; assetId: string } | undefined>();
+  const openPhoto = async (data: string) => {
+    if (!opened.has(data)) {
+      const src = await dataUrlToObjectUrl(data);
+      opened.set(data, src ? { src, assetId: uid('asset') } : undefined);
+    }
+    return opened.get(data);
+  };
+
   const skipped: SkippedPart[] = [];
   const items: CollageItem[] = [];
   let photos = 0;
@@ -374,15 +441,16 @@ export async function importProjectFile(file: File): Promise<ImportedProject> {
         skipped.push({ name: label, reason: 'Its size or position is missing.' });
         continue;
       }
-      if (!isStr(it.src) || !EMBEDDED_IMAGE.test(it.src)) {
+      const data = embedded(it.src);
+      if (!isStr(data) || !EMBEDDED_IMAGE.test(data)) {
         skipped.push({
           name: label,
-          reason: isStr(it.src) && /^https?:/i.test(it.src) ? NOT_EMBEDDED : "The photo isn't in the file.",
+          reason: isStr(data) && /^https?:/i.test(data) ? NOT_EMBEDDED : "The photo isn't in the file.",
         });
         continue;
       }
-      const src = await dataUrlToObjectUrl(it.src);
-      if (!src) {
+      const photo = await openPhoto(data);
+      if (!photo) {
         skipped.push({ name: label, reason: "The embedded photo couldn't be read." });
         continue;
       }
@@ -403,8 +471,8 @@ export async function importProjectFile(file: File): Promise<ImportedProject> {
         rotation,
         naturalWidth,
         naturalHeight,
-        src,
-        assetId: uid('asset'),
+        src: photo.src,
+        assetId: photo.assetId,
       });
     } else if (kind === 'text' && isRecord(it)) {
       const label = `Text ${++texts}`;
@@ -458,11 +526,11 @@ export async function importProjectFile(file: File): Promise<ImportedProject> {
 
   // A blob: URL inside a file is always dead — it belonged to the page that
   // exported it (older exports stored the background image this way).
-  let bgSrc: string | undefined;
-  const bg = raw.canvas.backgroundImageSrc;
+  let background: { src: string; assetId: string } | undefined;
+  const bg = embedded(raw.canvas.backgroundImageSrc);
   if (isStr(bg) && EMBEDDED_IMAGE.test(bg)) {
-    bgSrc = await dataUrlToObjectUrl(bg);
-    if (!bgSrc) skipped.push({ name: 'Background image', reason: "The embedded image couldn't be read." });
+    background = await openPhoto(bg);
+    if (!background) skipped.push({ name: 'Background image', reason: "The embedded image couldn't be read." });
   } else if (isStr(bg) && /^https?:/i.test(bg)) {
     skipped.push({ name: 'Background image', reason: NOT_EMBEDDED });
   }
@@ -473,8 +541,8 @@ export async function importProjectFile(file: File): Promise<ImportedProject> {
     height: c.height,
     backgroundType: c.backgroundType ?? 'color',
     backgroundColor: c.backgroundColor ?? '#ffffff',
-    backgroundImageSrc: bgSrc,
-    backgroundAssetId: bgSrc ? uid('asset') : undefined,
+    backgroundImageSrc: background?.src,
+    backgroundAssetId: background?.assetId,
   };
 
   // Layout code dereferences spacing.margin etc. unconditionally, so a file
